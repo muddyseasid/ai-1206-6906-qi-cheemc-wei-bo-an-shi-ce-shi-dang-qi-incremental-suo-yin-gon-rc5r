@@ -1,0 +1,47 @@
+{
+  "queries": [
+    {
+      "query_id": "Q-EV-RADIATED-01",
+      "required_bands": ["B01_HF_26_80M", "B07_C_3G_6G"],
+      "min_freq_mhz": 26.0,
+      "max_freq_mhz": 6000.0,
+      "required_load_kg": 2400.0,
+      "min_field_vm": 150.0,
+      "target_vector": [4.2, 110.0, 200.0, 1.2, 4200.0],
+      "window_start": 720,
+      "window_end": 840,
+      "relevant_chambers": {
+        "ALSE-10M-EV2": 3.0,
+        "ALSE-10M-A1": 2.0,
+        "HV-BATT-B3": 1.0
+      }
+    },
+    {
+      "query_id": "Q-MMW-RADAR-02",
+      "required_bands": ["B11_KA_26G5_33G", "B12_Q_33G_40G"],
+      "min_freq_mhz": 26500.0,
+      "max_freq_mhz": 40000.0,
+      "required_load_kg": 400.0,
+      "min_field_vm": 100.0,
+      "target_vector": [2.2, 114.0, 140.0, 1.13, 1200.0],
+      "window_start": 600,
+      "window_end": 720,
+      "relevant_chambers": {
+        "CATR-MMW-R1": 3.0,
+        "OTA-V2X-M2": 2.0
+      }
+    },
+    {
+      "query_id": "Q-OOD-THZ-03",
+      "required_bands": ["B12_Q_33G_40G"],
+      "min_freq_mhz": 77000.0,
+      "max_freq_mhz": 81000.0,
+      "required_load_kg": 300.0,
+      "min_field_vm": 50.0,
+      "target_vector": [1.5, 115.0, 100.0, 1.1, 500.0],
+      "window_start": 600,
+      "window_end": 720,
+      "relevant_chambers": {}
+    }
+  ]
+}

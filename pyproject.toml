@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "anechoic-lab-index"
+version = "0.1.0"
+description = "Automotive EMC anechoic chamber schedule incremental indexing, PA fault revocation, and generation rollback engine."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+anechoic-lab-index = "anechoic_lab_index.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

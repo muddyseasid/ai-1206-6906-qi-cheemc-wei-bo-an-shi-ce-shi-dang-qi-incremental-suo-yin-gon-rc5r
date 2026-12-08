@@ -1,0 +1,78 @@
+{
+  "alias_pairs": [
+    ["CISPR25-HF", "26-80MHZ"],
+    ["26-80MHZ", "B01_HF_26_80M"],
+    ["V2X-C", "3-6GHZ"],
+    ["3-6GHZ", "B07_C_3G_6G"],
+    ["MMWAVE-Q", "33-40GHZ"],
+    ["33-40GHZ", "B12_Q_33G_40G"],
+    ["ISO11452-KU", "12-18GHZ"],
+    ["12-18GHZ", "B09_KU_12G_18G"]
+  ],
+  "events": [
+    {
+      "event_id": "EVT-20261206-001",
+      "chamber_id": "ALSE-10M-A1",
+      "op": "UPSERT",
+      "bands": ["CISPR25-HF", "V2X-C", "12-18GHZ"],
+      "max_load_kg": 4600.0,
+      "quiet_zone_m": 4.2,
+      "shield_db": 109.0,
+      "max_field_vm": 200.0,
+      "vswr": 1.24,
+      "slots": [[600, 720], [720, 840], [900, 1020], [1020, 1140]]
+    },
+    {
+      "event_id": "EVT-20261206-001",
+      "chamber_id": "ALSE-10M-A1",
+      "op": "UPSERT",
+      "bands": ["26-80MHZ", "3-6GHZ", "ISO11452-KU"],
+      "max_load_kg": 4600.0,
+      "quiet_zone_m": 4.2,
+      "shield_db": 109.0,
+      "max_field_vm": 200.0,
+      "vswr": 1.24,
+      "slots": [[600, 720], [720, 840], [900, 1020], [1020, 1140]]
+    },
+    {
+      "event_id": "EVT-20261206-002",
+      "chamber_id": "CATR-MMW-R1",
+      "op": "UPSERT",
+      "bands": ["MMWAVE-Q", "B11_KA_26G5_33G"],
+      "max_load_kg": "N/A",
+      "quiet_zone_m": 1.6,
+      "shield_db": 117.5,
+      "max_field_vm": 125.0,
+      "vswr": 1.11,
+      "slots": [[600, 720], [720, 840], [960, 1080]]
+    },
+    {
+      "event_id": "EVT-20261206-003",
+      "chamber_id": "HV-BATT-B3",
+      "op": "UPSERT",
+      "bands": ["B04_L_400_1000M", "V2X-C"],
+      "max_load_kg": 3400.0,
+      "quiet_zone_m": "-",
+      "shield_db": "未知",
+      "max_field_vm": 185.0,
+      "vswr": 1.26,
+      "slots": [[540, 720], [720, 900], [900, 1020]]
+    },
+    {
+      "event_id": "EVT-20261206-004",
+      "chamber_id": "未知",
+      "op": "UPSERT",
+      "bands": ["B01_HF_26_80M"],
+      "max_load_kg": 1000.0,
+      "slots": [[600, 720]]
+    },
+    {
+      "event_id": "EVT-20261206-003",
+      "chamber_id": "HV-BATT-B3",
+      "op": "UPSERT",
+      "bands": ["B04_L_400_1000M"],
+      "max_load_kg": 9999.0,
+      "slots": [[540, 600]]
+    }
+  ]
+}

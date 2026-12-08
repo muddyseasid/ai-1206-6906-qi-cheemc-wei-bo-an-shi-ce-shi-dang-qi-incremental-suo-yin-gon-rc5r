@@ -1,0 +1,137 @@
+{
+  "seed_generation": 1,
+  "chambers": [
+    {
+      "chamber_id": "ALSE-10M-A1",
+      "name": "10m 整车全电波暗室 A1",
+      "max_load_kg": 4500.0,
+      "quiet_zone_m": 4.2,
+      "shield_db": 108.0,
+      "max_field_vm": 200.0,
+      "vswr": 1.25,
+      "propensity": 0.85,
+      "bands": [
+        "B01_HF_26_80M",
+        "B02_VHF_80_200M",
+        "B03_UHF_200_400M",
+        "B04_L_400_1000M",
+        "B05_S_1G_2G",
+        "B06_S_2G_3G",
+        "B07_C_3G_6G",
+        "B08_X_6G_12G",
+        "B09_KU_12G_18G"
+      ],
+      "amp_units": ["PA-HF-01", "PA-S-04", "PA-KU-02"],
+      "slots": [[600, 720], [720, 840], [900, 1020]]
+    },
+    {
+      "chamber_id": "ALSE-10M-EV2",
+      "name": "10m 新能源四驱测功机暗室 EV2",
+      "max_load_kg": 5200.0,
+      "quiet_zone_m": 4.5,
+      "shield_db": 112.0,
+      "max_field_vm": 220.0,
+      "vswr": 1.18,
+      "propensity": 0.45,
+      "bands": [
+        "B01_HF_26_80M",
+        "B02_VHF_80_200M",
+        "B03_UHF_200_400M",
+        "B04_L_400_1000M",
+        "B05_S_1G_2G",
+        "B06_S_2G_3G",
+        "B07_C_3G_6G",
+        "B08_X_6G_12G",
+        "B09_KU_12G_18G",
+        "B10_K_18G_26G5"
+      ],
+      "amp_units": ["PA-EV-01", "PA-S-08", "PA-K-03"],
+      "slots": [[480, 600], [600, 720], [840, 960]]
+    },
+    {
+      "chamber_id": "SAC-3M-COMP1",
+      "name": "3m 高压零部件半电波暗室 COMP1",
+      "max_load_kg": 1200.0,
+      "quiet_zone_m": 2.0,
+      "shield_db": 96.0,
+      "max_field_vm": 150.0,
+      "vswr": 1.32,
+      "propensity": 0.90,
+      "bands": [
+        "B01_HF_26_80M",
+        "B02_VHF_80_200M",
+        "B03_UHF_200_400M",
+        "B04_L_400_1000M",
+        "B05_S_1G_2G",
+        "B06_S_2G_3G",
+        "B07_C_3G_6G"
+      ],
+      "amp_units": ["PA-COMP-02", "PA-C-05"],
+      "slots": [[540, 660], [660, 780], [780, 900]]
+    },
+    {
+      "chamber_id": "CATR-MMW-R1",
+      "name": "毫米波雷达紧凑场暗室 R1",
+      "max_load_kg": 650.0,
+      "quiet_zone_m": 1.6,
+      "shield_db": 116.0,
+      "max_field_vm": 120.0,
+      "vswr": 1.12,
+      "propensity": 0.25,
+      "bands": [
+        "B08_X_6G_12G",
+        "B09_KU_12G_18G",
+        "B10_K_18G_26G5",
+        "B11_KA_26G5_33G",
+        "B12_Q_33G_40G"
+      ],
+      "amp_units": ["PA-KA-01", "PA-Q-01"],
+      "slots": [[600, 720], [720, 840], [960, 1080]]
+    },
+    {
+      "chamber_id": "HV-BATT-B3",
+      "name": "5m 动力电池包带载屏蔽舱 B3",
+      "max_load_kg": 3200.0,
+      "quiet_zone_m": 3.0,
+      "shield_db": 104.0,
+      "max_field_vm": 180.0,
+      "vswr": 1.28,
+      "propensity": 0.55,
+      "bands": [
+        "B01_HF_26_80M",
+        "B02_VHF_80_200M",
+        "B03_UHF_200_400M",
+        "B04_L_400_1000M",
+        "B05_S_1G_2G",
+        "B06_S_2G_3G",
+        "B07_C_3G_6G",
+        "B08_X_6G_12G"
+      ],
+      "amp_units": ["PA-BATT-03", "PA-X-01"],
+      "slots": [[540, 720], [720, 900]]
+    },
+    {
+      "chamber_id": "OTA-V2X-M2",
+      "name": "5G-V2X 车载天线暗室 M2",
+      "max_load_kg": 2800.0,
+      "quiet_zone_m": 3.4,
+      "shield_db": 110.0,
+      "max_field_vm": 160.0,
+      "vswr": 1.15,
+      "propensity": 0.35,
+      "bands": [
+        "B04_L_400_1000M",
+        "B05_S_1G_2G",
+        "B06_S_2G_3G",
+        "B07_C_3G_6G",
+        "B08_X_6G_12G",
+        "B09_KU_12G_18G",
+        "B10_K_18G_26G5",
+        "B11_KA_26G5_33G",
+        "B12_Q_33G_40G"
+      ],
+      "amp_units": ["PA-V2X-02", "PA-MMW-04"],
+      "slots": [[480, 600], [660, 780], [840, 960]]
+    }
+  ]
+}

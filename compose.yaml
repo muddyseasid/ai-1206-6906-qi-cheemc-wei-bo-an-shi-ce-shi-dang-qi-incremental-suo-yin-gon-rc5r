@@ -1,0 +1,16 @@
+services:
+  anechoic-lab-index:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "19406:8000"
+    environment:
+      ANECHOIC_DB_PATH: /app/data/anechoic_index.sqlite
+      ANECHOIC_CONFIG_DIR: /app/configs
+      ANECHOIC_EXPORT_DIR: /app/data/exports
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3

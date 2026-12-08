@@ -1,0 +1,34 @@
+{
+  "faults": [
+    {
+      "tombstone_id": "TS-PA-20261206-01",
+      "chamber_id": "ALSE-10M-A1",
+      "amp_unit": "PA-KU-02",
+      "start_min": 600,
+      "end_min": 720,
+      "reason_code": "AMP_PA_FAULT",
+      "severity": "CRITICAL",
+      "note": "Ku波段行波管功放驻波比保护停机 [600, 720)"
+    },
+    {
+      "tombstone_id": "TS-PA-20261206-02",
+      "chamber_id": "SAC-3M-COMP1",
+      "amp_unit": "PA-COMP-02",
+      "start_min": 660,
+      "end_min": 780,
+      "reason_code": "CAL_EXPIRED",
+      "severity": "HIGH",
+      "note": "场强探头与前置功放年度校准过期 [660, 780)"
+    },
+    {
+      "tombstone_id": "TS-PA-20261206-03",
+      "chamber_id": "CATR-MMW-R1",
+      "amp_unit": "PA-Q-01",
+      "start_min": 720,
+      "end_min": 720,
+      "reason_code": "AMP_PA_FAULT",
+      "severity": "LOW",
+      "note": "退化零长度故障窗口用于边界校验"
+    }
+  ]
+}

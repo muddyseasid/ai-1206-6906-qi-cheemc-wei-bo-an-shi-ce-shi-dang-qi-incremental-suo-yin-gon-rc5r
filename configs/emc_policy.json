@@ -1,0 +1,48 @@
+{
+  "policy_version": "2026.12.01",
+  "rrf_k": 60,
+  "channel_weights": {
+    "bitmap": 1.0,
+    "vector": 1.0
+  },
+  "ips_min_propensity": 0.05,
+  "welford_eps": 1e-8,
+  "ood_threshold": 3.5,
+  "freq_min_mhz": 26.0,
+  "freq_max_mhz": 40000.0,
+  "standard_bands": [
+    {"bit": 0, "code": "B01_HF_26_80M", "min_mhz": 26.0, "max_mhz": 80.0},
+    {"bit": 1, "code": "B02_VHF_80_200M", "min_mhz": 80.0, "max_mhz": 200.0},
+    {"bit": 2, "code": "B03_UHF_200_400M", "min_mhz": 200.0, "max_mhz": 400.0},
+    {"bit": 3, "code": "B04_L_400_1000M", "min_mhz": 400.0, "max_mhz": 1000.0},
+    {"bit": 4, "code": "B05_S_1G_2G", "min_mhz": 1000.0, "max_mhz": 2000.0},
+    {"bit": 5, "code": "B06_S_2G_3G", "min_mhz": 2000.0, "max_mhz": 3000.0},
+    {"bit": 6, "code": "B07_C_3G_6G", "min_mhz": 3000.0, "max_mhz": 6000.0},
+    {"bit": 7, "code": "B08_X_6G_12G", "min_mhz": 6000.0, "max_mhz": 12000.0},
+    {"bit": 8, "code": "B09_KU_12G_18G", "min_mhz": 12000.0, "max_mhz": 18000.0},
+    {"bit": 9, "code": "B10_K_18G_26G5", "min_mhz": 18000.0, "max_mhz": 26500.0},
+    {"bit": 10, "code": "B11_KA_26G5_33G", "min_mhz": 26500.0, "max_mhz": 33000.0},
+    {"bit": 11, "code": "B12_Q_33G_40G", "min_mhz": 33000.0, "max_mhz": 40000.0}
+  ],
+  "default_band_aliases": {
+    "26-80MHZ": "B01_HF_26_80M",
+    "CISPR25-HF": "B01_HF_26_80M",
+    "80-200MHZ": "B02_VHF_80_200M",
+    "ISO11452-VHF": "B02_VHF_80_200M",
+    "200-400MHZ": "B03_UHF_200_400M",
+    "400-1000MHZ": "B04_L_400_1000M",
+    "R10-UHF": "B04_L_400_1000M",
+    "1-2GHZ": "B05_S_1G_2G",
+    "1000-2000MHZ": "B05_S_1G_2G",
+    "2-3GHZ": "B06_S_2G_3G",
+    "3-6GHZ": "B07_C_3G_6G",
+    "V2X-C": "B07_C_3G_6G",
+    "6-12GHZ": "B08_X_6G_12G",
+    "12-18GHZ": "B09_KU_12G_18G",
+    "ISO11452-KU": "B09_KU_12G_18G",
+    "18-26.5GHZ": "B10_K_18G_26G5",
+    "26.5-33GHZ": "B11_KA_26G5_33G",
+    "33-40GHZ": "B12_Q_33G_40G",
+    "MMWAVE-Q": "B12_Q_33G_40G"
+  }
+}

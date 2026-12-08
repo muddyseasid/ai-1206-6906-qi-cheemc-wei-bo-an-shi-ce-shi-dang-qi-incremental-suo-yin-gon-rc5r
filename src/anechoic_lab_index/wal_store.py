@@ -1,0 +1,390 @@
+"""SQLite WAL persistence layer with BEGIN IMMEDIATE optimistic generation locking."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+
+class StaleGenerationError(RuntimeError):
+    """Raised when a generation commit or rollback specifies an outdated expected generation."""
+
+    def __init__(self, expected: int, actual: int, message: str = "") -> None:
+        self.code = "STALE_GENERATION"
+        self.expected = expected
+        self.actual = actual
+        detail = message or f"expected generation {expected}, active generation is {actual}"
+        super().__init__(detail)
+
+
+@dataclass(frozen=True)
+class WalGenerationState:
+    active_generation: int
+    config_hash: str
+    tx_seq: int
+    updated_at: str
+    status: str
+
+
+def utc_now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class SQLiteWalStore:
+    """Thread-safe SQLite WAL store supporting optimistic generation transactions."""
+
+    def __init__(self, db_path: str | Path) -> None:
+        self.db_path = Path(db_path)
+        if str(self.db_path) != ":memory:":
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._init_schema()
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(str(self.db_path), timeout=10.0, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA foreign_keys=ON")
+        return conn
+
+    def _init_schema(self) -> None:
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS generation_pointer (
+                    singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),
+                    active_generation INTEGER NOT NULL,
+                    config_hash TEXT NOT NULL,
+                    tx_seq INTEGER NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    status TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS generation_snapshots (
+                    generation INTEGER PRIMARY KEY,
+                    config_hash TEXT NOT NULL,
+                    tx_seq INTEGER NOT NULL,
+                    chambers_json TEXT NOT NULL,
+                    tombstones_json TEXT NOT NULL,
+                    note TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS delta_dedup_log (
+                    event_id TEXT PRIMARY KEY,
+                    payload_digest TEXT NOT NULL,
+                    chamber_id TEXT NOT NULL,
+                    recorded_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS publish_ledger (
+                    seq_no INTEGER PRIMARY KEY AUTOINCREMENT,
+                    receipt_id TEXT NOT NULL UNIQUE,
+                    action TEXT NOT NULL,
+                    generation INTEGER NOT NULL,
+                    config_hash TEXT NOT NULL,
+                    chamber_ids_json TEXT NOT NULL,
+                    reason_code TEXT NOT NULL,
+                    detail_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+            row = conn.execute(
+                "SELECT active_generation FROM generation_pointer WHERE singleton_id = 1"
+            ).fetchone()
+            if row is None:
+                now = utc_now_iso()
+                conn.execute(
+                    """
+                    INSERT INTO generation_pointer (
+                        singleton_id, active_generation, config_hash, tx_seq, updated_at, status
+                    ) VALUES (1, 0, 'bootstrap', 0, ?, 'INITIALIZED')
+                    """,
+                    (now,),
+                )
+            conn.execute("COMMIT")
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+    def get_pointer(self) -> WalGenerationState:
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                """
+                SELECT active_generation, config_hash, tx_seq, updated_at, status
+                FROM generation_pointer
+                WHERE singleton_id = 1
+                """
+            ).fetchone()
+            assert row is not None
+            return WalGenerationState(
+                active_generation=int(row["active_generation"]),
+                config_hash=str(row["config_hash"]),
+                tx_seq=int(row["tx_seq"]),
+                updated_at=str(row["updated_at"]),
+                status=str(row["status"]),
+            )
+        finally:
+            conn.close()
+
+    def commit_snapshot_if_expected(
+        self,
+        expected_generation: int,
+        new_generation: int,
+        config_hash: str,
+        chambers_payload: list[dict[str, Any]],
+        tombstones_payload: list[dict[str, Any]],
+        note: str = "",
+    ) -> WalGenerationState:
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT active_generation, tx_seq FROM generation_pointer WHERE singleton_id = 1"
+            ).fetchone()
+            assert row is not None
+            actual_gen = int(row["active_generation"])
+            if actual_gen != expected_generation:
+                conn.execute("ROLLBACK")
+                raise StaleGenerationError(expected=expected_generation, actual=actual_gen)
+            next_seq = int(row["tx_seq"]) + 1
+            now = utc_now_iso()
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO generation_snapshots (
+                    generation, config_hash, tx_seq, chambers_json, tombstones_json, note, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    new_generation,
+                    config_hash,
+                    next_seq,
+                    json.dumps(chambers_payload, ensure_ascii=False, sort_keys=True),
+                    json.dumps(tombstones_payload, ensure_ascii=False, sort_keys=True),
+                    note,
+                    now,
+                ),
+            )
+            conn.execute(
+                """
+                UPDATE generation_pointer
+                SET active_generation = ?, config_hash = ?, tx_seq = ?, updated_at = ?, status = 'ACTIVE'
+                WHERE singleton_id = 1
+                """,
+                (new_generation, config_hash, next_seq, now),
+            )
+            conn.execute("COMMIT")
+            return WalGenerationState(
+                active_generation=new_generation,
+                config_hash=config_hash,
+                tx_seq=next_seq,
+                updated_at=now,
+                status="ACTIVE",
+            )
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+    def rollback_if_expected(
+        self,
+        expected_generation: int,
+        target_generation: int,
+        new_config_hash: str | None = None,
+    ) -> tuple[WalGenerationState, dict[str, Any]]:
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            ptr = conn.execute(
+                "SELECT active_generation, tx_seq FROM generation_pointer WHERE singleton_id = 1"
+            ).fetchone()
+            assert ptr is not None
+            actual_gen = int(ptr["active_generation"])
+            if actual_gen != expected_generation:
+                conn.execute("ROLLBACK")
+                raise StaleGenerationError(expected=expected_generation, actual=actual_gen)
+            snap = conn.execute(
+                """
+                SELECT generation, config_hash, chambers_json, tombstones_json, note, created_at
+                FROM generation_snapshots
+                WHERE generation = ?
+                """,
+                (target_generation,),
+            ).fetchone()
+            if snap is None:
+                conn.execute("ROLLBACK")
+                raise KeyError(f"ROLLBACK_TARGET_NOT_FOUND:{target_generation}")
+            next_seq = int(ptr["tx_seq"]) + 1
+            now = utc_now_iso()
+            effective_hash = new_config_hash or str(snap["config_hash"])
+            conn.execute(
+                """
+                UPDATE generation_pointer
+                SET active_generation = ?, config_hash = ?, tx_seq = ?, updated_at = ?, status = 'ROLLED_BACK'
+                WHERE singleton_id = 1
+                """,
+                (target_generation, effective_hash, next_seq, now),
+            )
+            conn.execute("COMMIT")
+            state = WalGenerationState(
+                active_generation=target_generation,
+                config_hash=effective_hash,
+                tx_seq=next_seq,
+                updated_at=now,
+                status="ROLLED_BACK",
+            )
+            payload = {
+                "generation": int(snap["generation"]),
+                "config_hash": effective_hash,
+                "chambers": json.loads(str(snap["chambers_json"])),
+                "tombstones": json.loads(str(snap["tombstones_json"])),
+                "note": str(snap["note"]),
+                "created_at": str(snap["created_at"]),
+            }
+            return state, payload
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+    def load_snapshot(self, generation: int) -> dict[str, Any] | None:
+        conn = self._connect()
+        try:
+            snap = conn.execute(
+                """
+                SELECT generation, config_hash, tx_seq, chambers_json, tombstones_json, note, created_at
+                FROM generation_snapshots
+                WHERE generation = ?
+                """,
+                (generation,),
+            ).fetchone()
+            if snap is None:
+                return None
+            return {
+                "generation": int(snap["generation"]),
+                "config_hash": str(snap["config_hash"]),
+                "tx_seq": int(snap["tx_seq"]),
+                "chambers": json.loads(str(snap["chambers_json"])),
+                "tombstones": json.loads(str(snap["tombstones_json"])),
+                "note": str(snap["note"]),
+                "created_at": str(snap["created_at"]),
+            }
+        finally:
+            conn.close()
+
+    def list_generations(self) -> list[dict[str, Any]]:
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                """
+                SELECT generation, config_hash, tx_seq, note, created_at
+                FROM generation_snapshots
+                ORDER BY generation ASC
+                """
+            ).fetchall()
+            return [
+                {
+                    "generation": int(r["generation"]),
+                    "config_hash": str(r["config_hash"]),
+                    "tx_seq": int(r["tx_seq"]),
+                    "note": str(r["note"]),
+                    "created_at": str(r["created_at"]),
+                }
+                for r in rows
+            ]
+        finally:
+            conn.close()
+
+    def record_ledger_entry(
+        self,
+        receipt_id: str,
+        action: str,
+        generation: int,
+        config_hash: str,
+        chamber_ids: list[str],
+        reason_code: str,
+        detail: dict[str, Any],
+        created_at: str,
+    ) -> int:
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                """
+                INSERT INTO publish_ledger (
+                    receipt_id, action, generation, config_hash, chamber_ids_json, reason_code, detail_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    receipt_id,
+                    action,
+                    generation,
+                    config_hash,
+                    json.dumps(chamber_ids, ensure_ascii=False),
+                    reason_code,
+                    json.dumps(detail, ensure_ascii=False, sort_keys=True),
+                    created_at,
+                ),
+            )
+            row = conn.execute("SELECT last_insert_rowid() AS seq").fetchone()
+            conn.execute("COMMIT")
+            return int(row["seq"]) if row is not None else 0
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+    def fetch_ledger_entries(self, limit: int = 100) -> list[dict[str, Any]]:
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                """
+                SELECT seq_no, receipt_id, action, generation, config_hash, chamber_ids_json, reason_code, detail_json, created_at
+                FROM publish_ledger
+                ORDER BY seq_no ASC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+            return [
+                {
+                    "seq_no": int(r["seq_no"]),
+                    "receipt_id": str(r["receipt_id"]),
+                    "action": str(r["action"]),
+                    "generation": int(r["generation"]),
+                    "config_hash": str(r["config_hash"]),
+                    "chamber_ids": json.loads(str(r["chamber_ids_json"])),
+                    "reason_code": str(r["reason_code"]),
+                    "detail": json.loads(str(r["detail_json"])),
+                    "created_at": str(r["created_at"]),
+                }
+                for r in rows
+            ]
+        finally:
+            conn.close()
