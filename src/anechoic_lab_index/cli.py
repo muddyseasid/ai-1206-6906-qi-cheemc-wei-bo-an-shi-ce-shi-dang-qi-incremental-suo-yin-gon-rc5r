@@ -74,6 +74,19 @@ def main(argv: list[str] | None = None) -> int:
     p_rb.add_argument("--reason", default="CLI_ROLLBACK")
     p_rb.add_argument("--json", action="store_true")
 
+    p_corr = sub.add_parser(
+        "correct-withdrawal",
+        aliases=["correct", "withdrawal-correct", "correction"],
+        help="Correct an erroneous撤排: auto choose local patch or rollback+lineage replay by scope",
+    )
+    p_corr.add_argument("--fingerprint", default=None, help="Withdrawal fingerprint WD-FP-... from the revoke release order")
+    p_corr.add_argument("--tombstone-id", action="append", default=[], help="Explicit tombstone id to correct (repeatable)")
+    p_corr.add_argument("--file", default=None, help="Optional JSON correction request file (fingerprint/strategy/alias_pairs)")
+    p_corr.add_argument("--strategy", choices=["auto", "local", "local_patch", "full", "rollback", "full_replay_rollback"], default="auto")
+    p_corr.add_argument("--note", default="cli erroneous withdrawal correction")
+    p_corr.add_argument("--no-verify", action="store_true", help="Skip before/after recall alignment probe")
+    p_corr.add_argument("--json", action="store_true")
+
     p_eval = sub.add_parser("eval", help="Evaluate Recall@K and NDCG@K on query file")
     p_eval.add_argument("--file", required=True, help="Path to eval queries JSON file")
     p_eval.add_argument("--k", type=int, default=5)
@@ -132,6 +145,24 @@ def main(argv: list[str] | None = None) -> int:
             target_generation=args.target_gen,
             expected_generation=args.expected_gen,
             reason_code=args.reason,
+        )
+        _print_output(res, as_json=args.json)
+        return 0
+
+    if args.command in {"correct-withdrawal", "correct", "withdrawal-correct", "correction"}:
+        file_payload: dict[str, Any] = {}
+        if args.file:
+            file_payload = json.loads(Path(args.file).read_text(encoding="utf-8"))
+        fingerprint = args.fingerprint or file_payload.get("withdrawal_fingerprint") or file_payload.get("fingerprint")
+        tombstone_ids = list(args.tombstone_id) or list(file_payload.get("tombstone_ids", []))
+        strategy = args.strategy if args.strategy != "auto" else str(file_payload.get("strategy", "auto"))
+        res = orch.correct_erroneous_withdrawal(
+            withdrawal_fingerprint=fingerprint,
+            tombstone_ids=tombstone_ids or None,
+            strategy=strategy,
+            alias_pairs=file_payload.get("alias_pairs"),
+            note=args.note or str(file_payload.get("note", "cli erroneous withdrawal correction")),
+            verify=not args.no_verify,
         )
         _print_output(res, as_json=args.json)
         return 0

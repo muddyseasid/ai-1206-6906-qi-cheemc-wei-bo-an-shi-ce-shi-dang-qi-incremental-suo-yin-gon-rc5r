@@ -30,11 +30,20 @@
    - **批不变性容限**：同一暗室候选在单条 `score_single` 与含填充混合批 `score_batch` 中输出的校准分绝对误差 $\le 10^{-9}$。
    - **OOD 拒识规则**：请求频段越出 `[26.0, 40000.0]` MHz、需求场强超出合法区间或归一化马氏/欧氏偏离度超过 `ood_threshold`（默认 `3.5`）时，返回 `ood_rejected=True` 与明确 `reason_code`。
 6. **`chamber_gen_vault`**：维护世代指针 `(active_generation, config_hash, tx_seq)`；`commit_generation` 与 `rollback_to_generation` 在 SQLite `BEGIN IMMEDIATE` 事务中验证 `expected_generation`，不匹配则抛出 `StaleGenerationError`（代码 `STALE_GENERATION`）。
-7. **`emc_publish_ledger`**：维护不可变序号台账条目 `LedgerReceipt(receipt_id, action, generation, config_hash, chamber_ids, reason_code, created_at)`；支持 `export_snapshot_json(target_path)` 通过 `.tmp` + `fsync` + `os.replace` 原子落盘，并受 `config_hash` 摘要缓存失效控制。
+7. **`emc_publish_ledger`**：维护不可变序号台账条目 `LedgerReceipt(receipt_id, action, generation, config_hash, chamber_ids, reason_code, created_at)`；支持 `export_snapshot_json(target_path)` 通过 `.tmp` + `fsync` + `os.replace` 原子落盘，并受 `config_hash` 摘要缓存失效控制。合法 `action` 集合为 `PUBLISH`、`REVOKE_PA_FAULT`、`ROLLBACK`、`SEED_INIT`、`EVAL_SNAPSHOT`、`CORRECT_WITHDRAWAL`。撤排发布凭证的 `detail` 必须注明 `withdrawal_fingerprint`（`WD-FP-<sha256:16>`，由撤排批次的 `tombstone_id/chamber_id/amp_unit/start_min/end_min/reason_code` 规范化排序后哈希得到）、`tombstone_ids`、`withdrawal_tombstones` 与 `base_generation`；纠正发版凭证同样回注该指纹与 `correction_strategy`（`LOCAL_PATCH` / `FULL_REPLAY_ROLLBACK`）。
 8. **`emc_search_eval`**：计算 `Recall@K` 与 `NDCG@K`：
    - 当查询相关集合为空时，返回 `Recall@K = 0.0`、`NDCG@K = 0.0` 并标记状态 `EMPTY_RELEVANT`；
    - 当检索命中列表为空时，标记 `EMPTY_RETRIEVED` 并返回 `0.0`；
    - 当理想排序收益 `IDCG@K == 0` 时，标记 `ALL_ZERO_GAINS` 并返回 `0.0`。
+9. **`withdrawal_correction`**（错误撤排纠正与策略裁决）：
+   - `compute_withdrawal_fingerprint(tombstones)` 输出与批次顺序无关、内容敏感的撤排指纹；`alias_map_digest(alias_map)` 输出生效版频段别名表指纹 `ALIAS-<sha256:16>`。
+   - `WithdrawalCorrectionPlanner.plan(...)` 依据指纹解析原始撤排发版单/快照，计算受影响 `tombstone_ids`、`affected_chamber_ids`、与撤排窗半开重叠的 `affected_slots`、受影响标准频段等价类 `affected_band_codes`，以及撤排版与生效版别名类集合差异 `alias_drift_classes` 和 `later_generations`。
+   - 裁决阈值（`configs/emc_policy.json` 的 `correction` 段，默认 `max_local_tombstones=2`、`max_local_chambers=1`、`max_local_slots=2`、`max_local_alias_classes=3`）全部满足且无别名漂移时决策 `LOCAL_PATCH`（局部修补：在当前生效世代仅移除指纹批次墓碑、保留全部后来档期、按生效别名表重建整段位图倒排）；任一阈值越界、别名映射漂移或指纹无法解析时决策 `FULL_REPLAY_ROLLBACK`（先把指针 `ROLLBACK` 到撤排前 `base_generation`，再沿 `later_generations` 重放持久化增量与别名谱系，并以“当前累计快照 − 错误批次墓碑”重建墓碑集，作为**新的单调世代**发版）。`strategy` 可显式指定 `local_patch`/`full_replay_rollback`（接受 `local`/`full`/`局部修补`/`整版回退` 等别名），此时 `forced=true` 并保留越界原因。
+   - 纠正结果 `CorrectionPlan.to_dict()` / 编排器 `correct_erroneous_withdrawal(...)` 返回 `decision`、`strategy`、`reasons`、`plan.scope`、`commit`、`release_order`、`rollback`、`replay` 与 `alignment.before/after`（对受影响窗口真实召回探针的 `recalled`/`filtered_out` 对齐证据）。
+10. **持久化幂等与世代不可变**：
+    - `delta_dedup_log(event_id PRIMARY KEY, payload_digest, chamber_id, recorded_at)` 为跨重启增量幂等台账：同一 `event_id` 且 `payload_digest` 相同的重放只计 `deduplicated_count`、不产生新世代；同 `event_id` 不同摘要进入 `quarantined_records` 并标注 `CONFLICTING_PAYLOAD`，新内容绝不覆盖已记录负载。
+    - `generation_snapshots` 每次发布持久化 `alias_map_json`（该世代生效的完整别名归并表）、`delta_events_json`（已规范化增量，供重放）与 `lineage_json`。世代号按 `MAX(generation)+1` 单调分配，快照写入使用普通 `INSERT`（禁止 `INSERT OR REPLACE`）；回滚只移动 `generation_pointer`，历史世代与历史档期永不删除或覆盖。
+    - 检索的频段别名解析始终使用**当前生效世代**持久化的 `alias_map` 重建的 `BandAliasResolver`（重启引导、`rollback_generation`、纠正发版后均同步切换），搜索响应附带 `alias.alias_map_digest` 与 `resolved_required_bands`。
 
 ## 3. 退化与错误原因码表
 
@@ -49,4 +58,12 @@
 | `OOD_FEATURE_DISTANCE` | `test_fit_calibrator` | 特征偏离参考基线距离超过 `ood_threshold` |
 | `STALE_GENERATION` | `chamber_gen_vault` | 提交或回滚传入的 `expected_generation` 落后于当前生效世代 |
 | `ROLLBACK_TARGET_NOT_FOUND` | `chamber_gen_vault` | 回滚目标世代不存在或已被清理 |
+| `CORRECTION_SCOPE_UNRESOLVED` | `withdrawal_correction` / 编排器 | 撤排指纹在台账、快照与活墓碑中均无法解析出精确批次，拒绝盲目修补 |
+| `CORRECTION_SCOPE_TOMBSTONES_WIDE` | `withdrawal_correction` | 指纹批次墓碑数超过 `max_local_tombstones`，局部修补范围过大 |
+| `CORRECTION_SCOPE_CHAMBERS_WIDE` | `withdrawal_correction` | 受影响暗室数超过 `max_local_chambers` |
+| `CORRECTION_SCOPE_SLOTS_WIDE` | `withdrawal_correction` | 与撤排窗重叠的受影响档期段数超过 `max_local_slots` |
+| `CORRECTION_ALIAS_SCOPE_WIDE` | `withdrawal_correction` | 受影响标准频段别名等价类数超过 `max_local_alias_classes`，局部重建难以保证别名与索引一致 |
+| `CORRECTION_ALIAS_MAP_DRIFT` | `withdrawal_correction` | 撤排版与生效版在受影响别名类上出现代表元重根/映射漂移 |
+| `CORRECTION_STRATEGY_EXPLICIT_OVERRIDE` | `withdrawal_correction` | 调用方显式指定 `local_patch`/`full_replay_rollback`，覆盖自动裁决（越界原因仍保留） |
+| `GENERATION_ALREADY_EXISTS` | `wal_store` | 单调世代分配被破坏或尝试复用历史世代号，禁止覆盖历史快照 |
 | `EMPTY_RELEVANT` / `EMPTY_RETRIEVED` | `emc_search_eval` | 评测查询无相关暗室或检索结果集为空 |

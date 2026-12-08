@@ -12,6 +12,8 @@
 - **多路召回与 RRF 融合**（`chamber_slot_search`）：位图结构匹配与暗室工况向量余弦检索两路召回，经 RRF（Reciprocal Rank Fusion）及 IPS 倾向加权融合后过滤故障时段。
 - **稳健适配评分与 OOD 拒识**（`test_fit_calibrator`）：单趟 Welford 在线均值/方差归一化防止零方差与大偏置相消，保证单条与拼批推理结果严格一致，并对超界频段或畸变工况触发 OOD 拒识。
 - **世代快照控制与配置广播失效**（`chamber_gen_vault`）：SQLite WAL `BEGIN IMMEDIATE` 乐观锁版本提交与回滚，配置变更时通过 `config_hash` 广播失效下游索引、搜索与台账缓存。
+- **错误撤排纠正与范围裁决**（`withdrawal_correction`）：撤排批次生成 `WD-FP` 指纹并写入发版台账；按受影响档期/暗室/频段别名等价类范围与别名映射漂移，自动在**局部修补**（仅移除错误墓碑、按生效别名表重建索引）与**整版回退+谱系重放**（回退到撤排前世代后重放后来的正常增量，作为新单调世代发版）之间裁决；回滚后再发版只分配 `MAX(generation)+1` 新世代，绝不覆盖历史代次与历史档期。
+- **跨重启增量幂等与别名版本召回**：`delta_dedup_log` 持久化事件摘要，重启后重试同一增量只生效一次，同 `event_id` 异内容隔离为 `CONFLICTING_PAYLOAD`；每个世代持久化频段别名表，检索按生效版别名召回，纠正前后输出受影响窗口的召回对齐探针。
 - **凭证台账与原子导出**（`emc_publish_ledger`）：记录发布、撤排、回滚凭证序列并通过临时文件加 `os.replace` 原子导出 JSON 凭证包。
 - **离线检索评测**（`emc_search_eval`）：计算 Recall@K 与 NDCG@K，显式区分零相关集、空命中集与全零增益边界。
 
@@ -36,6 +38,12 @@ PYTHONPATH=src python3 -m anechoic_lab_index.cli demo --json
 
 # 运行脏数据、功放故障撤排与世代回滚演示
 PYTHONPATH=src python3 -m anechoic_lab_index.cli degraded --json
+
+# 错误撤排纠正：先看裁决计划，再凭撤排指纹执行（自动选择局部修补或回滚+重放）
+PYTHONPATH=src python3 -m anechoic_lab_index.cli --db-path data/anechoic_index.sqlite correct-withdrawal \
+  --fingerprint WD-FP-xxxxxxxxxxxxxxxx --strategy auto --json
+# 仅预览裁决（不写世代）：POST /api/correction/plan
+# 执行纠正：          POST /api/correction/withdrawal  {"withdrawal_fingerprint":"WD-FP-...","strategy":"auto"}
 
 # 启动纯标准库 HTTP JSON 服务（默认 0.0.0.0:8000）
 PYTHONPATH=src python3 -m anechoic_lab_index.http_server --host 0.0.0.0 --port 8000

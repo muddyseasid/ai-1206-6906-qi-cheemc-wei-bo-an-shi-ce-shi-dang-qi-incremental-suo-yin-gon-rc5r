@@ -25,6 +25,8 @@ API_ROUTES: tuple[dict[str, str], ...] = (
     {"method": "POST", "path": "/api/calibrator/score", "summary": "Run Welford batch-invariant fit scoring"},
     {"method": "POST", "path": "/api/vault/commit", "summary": "Commit snapshot with expected_generation lock"},
     {"method": "POST", "path": "/api/vault/rollback", "summary": "Rollback generation pointer to target snapshot"},
+    {"method": "POST", "path": "/api/correction/withdrawal", "summary": "Plan and apply erroneous-withdrawal local patch or rollback+replay"},
+    {"method": "POST", "path": "/api/correction/plan", "summary": "Analyze withdrawal scope and return local-patch vs rollback decision"},
     {"method": "POST", "path": "/api/ledger/export", "summary": "Atomically export ledger JSON via os.replace"},
     {"method": "POST", "path": "/api/eval/run", "summary": "Run Recall@K / NDCG@K offline evaluation"},
 )
@@ -176,6 +178,33 @@ class AnechoicHttpHandler(BaseHTTPRequestHandler):
                     note=str(body.get("note", "")),
                 )
                 self._send_json(HTTPStatus.OK, rollback)
+                return
+
+            if path == "/api/correction/withdrawal":
+                result = self.orchestrator.correct_erroneous_withdrawal(
+                    withdrawal_fingerprint=body.get("withdrawal_fingerprint") or body.get("fingerprint"),
+                    tombstone_ids=body.get("tombstone_ids"),
+                    strategy=str(body.get("strategy", "auto")),
+                    alias_pairs=body.get("alias_pairs"),
+                    note=str(body.get("note", "api erroneous withdrawal correction")),
+                    verify=bool(body.get("verify", True)),
+                    expected_generation=(
+                        int(body["expected_generation"])
+                        if body.get("expected_generation") is not None
+                        else None
+                    ),
+                )
+                self._send_json(HTTPStatus.OK, result)
+                return
+
+            if path == "/api/correction/plan":
+                plan = self.orchestrator.plan_withdrawal_correction(
+                    withdrawal_fingerprint=body.get("withdrawal_fingerprint") or body.get("fingerprint"),
+                    tombstone_ids=body.get("tombstone_ids"),
+                    strategy=str(body.get("strategy", "auto")),
+                    alias_pairs=body.get("alias_pairs"),
+                )
+                self._send_json(HTTPStatus.OK, plan)
                 return
 
             if path == "/api/ledger/export":

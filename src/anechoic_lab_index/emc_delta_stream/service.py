@@ -167,14 +167,48 @@ class BandAliasResolver:
 
 
 class EmcDeltaStreamService:
-    """Parses EMC schedule delta streams with idempotent deduplication and conflict isolation."""
+    """Parses EMC schedule delta streams with idempotent deduplication and conflict isolation.
 
-    def __init__(self, resolver: BandAliasResolver | None = None) -> None:
+    Dedup state is kept in-process (``_seen_digests``) and optionally backed by a durable
+    store exposing ``get_dedup_digest(event_id) -> str | None`` and
+    ``put_dedup_event(event_id, digest, chamber_id) -> str`` (the SQLite WAL store satisfies
+    this protocol). With a durable store, retrying the same increment after a process restart
+    is recognised as a replay (applied once), while the same ``event_id`` carrying different
+    payload content is quarantined as ``CONFLICTING_PAYLOAD`` and never applied.
+    """
+
+    def __init__(self, resolver: BandAliasResolver | None = None, dedup_store: Any = None) -> None:
         self.resolver = resolver or BandAliasResolver()
+        self.dedup_store = dedup_store
         self._seen_digests: dict[str, str] = {}
 
     def reset_dedup_state(self) -> None:
         self._seen_digests.clear()
+
+    def _lookup_prior_digest(self, event_id_str: str) -> str | None:
+        prior = self._seen_digests.get(event_id_str)
+        if prior is not None:
+            return prior
+        if self.dedup_store is not None:
+            try:
+                persisted = self.dedup_store.get_dedup_digest(event_id_str)
+            except Exception:
+                persisted = None
+            if persisted is not None:
+                self._seen_digests[event_id_str] = persisted
+                return persisted
+        return None
+
+    def _remember_digest(self, event_id_str: str, digest: str, chamber_id_str: str) -> str:
+        self._seen_digests[event_id_str] = digest
+        if self.dedup_store is not None:
+            try:
+                return self.dedup_store.put_dedup_event(
+                    event_id_str, digest, chamber_id_str
+                ) or digest
+            except Exception:
+                return digest
+        return digest
 
     def _compute_payload_digest(
         self,
@@ -331,7 +365,7 @@ class EmcDeltaStreamService:
                 slots=slots,
             )
 
-            prior_digest = self._seen_digests.get(event_id_str)
+            prior_digest = self._lookup_prior_digest(event_id_str)
             if prior_digest is not None:
                 if prior_digest == digest:
                     dedup_count += 1
@@ -341,13 +375,28 @@ class EmcDeltaStreamService:
                             event_id=event_id_str,
                             chamber_id=chamber_id_str,
                             reason_code="CONFLICTING_PAYLOAD",
-                            detail="duplicate event_id with differing payload digest",
+                            detail="duplicate event_id with differing payload digest (durable dedup log)",
                             raw_record=dict(raw),
                         )
                     )
                 continue
 
-            self._seen_digests[event_id_str] = digest
+            stored_digest = self._remember_digest(event_id_str, digest, chamber_id_str)
+            if stored_digest != digest:
+                # Another writer (or a pre-restart record) owns this event id with different
+                # content: isolate the new payload instead of applying same-id/different-content.
+                self._seen_digests[event_id_str] = stored_digest
+                quarantined.append(
+                    QuarantinedDelta(
+                        event_id=event_id_str,
+                        chamber_id=chamber_id_str,
+                        reason_code="CONFLICTING_PAYLOAD",
+                        detail="event_id already recorded with a different payload digest",
+                        raw_record=dict(raw),
+                    )
+                )
+                continue
+
             raw_amps = raw.get("amp_units") or []
             amp_units = tuple(
                 sorted(str(a).upper() for a in raw_amps if clean_sentinel(a) is not None)

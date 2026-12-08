@@ -18,6 +18,7 @@
 | `chamber_gen_vault` | 世代指针推进/回退、SQLite WAL 乐观锁提交与配置哈希广播失效 | `CLI rollback` / `POST /api/vault/commit` | `src/anechoic_lab_index/chamber_gen_vault/service.py` | `tests/test_chamber_gen_vault.py` |
 | `emc_publish_ledger` | 发布/撤排/回滚凭证台账记录与 `os.replace` 原子 JSON 导出 | `GET /api/ledger/receipts` / `POST /api/ledger/export` | `src/anechoic_lab_index/emc_publish_ledger/service.py` | `tests/test_emc_publish_ledger.py` |
 | `emc_search_eval` | Recall@K / NDCG@K 离线评测与零相关集/空命中除零安全处理 | `CLI eval` / `POST /api/eval/run` | `src/anechoic_lab_index/emc_search_eval/service.py` | `tests/test_emc_search_eval.py` |
+| `withdrawal_correction` | 错误撤排指纹、受影响档期/别名范围裁决、局部修补 vs 整版回退+增量重放 | `CLI correct-withdrawal` / `POST /api/correction/withdrawal` / `POST /api/correction/plan` | `src/anechoic_lab_index/withdrawal_correction/service.py` | `tests/test_withdrawal_correction.py` |
 
 ## 3. 关键边界条件与防错设计
 
@@ -31,6 +32,10 @@
 | 动态拼批填充污染单条得分 | 批内统计或填充行改变目标暗室的适配分 | 推理阶段锁定校准基线统计量并按有效掩码逐条独立计算 | `src/anechoic_lab_index/test_fit_calibrator/service.py` | `tests/test_test_fit_calibrator.py::TestTestFitCalibrator::test_batch_invariance_with_padding` |
 | 配置变更后沿用旧索引与台账缓存 | 策略更新后仍返回陈旧世代位图、搜索计划或台账摘要 | 世代与策略变更时计算 SHA-256 `config_hash` 并广播失效三个下游模块缓存 | `src/anechoic_lab_index/chamber_gen_vault/service.py` | `tests/test_chamber_gen_vault.py::TestChamberGenVault::test_config_hash_broadcast_invalidation` |
 | 查询无相关暗室或检索返回空集 | `Recall@K` 与 `NDCG@K` 计算出现 `0/0` 异常中断 | 显式区分零相关集、空命中与全零增益状态码，安全返回 `0.0` 并计入空桶统计 | `src/anechoic_lab_index/emc_search_eval/service.py` | `tests/test_emc_search_eval.py::TestEmcSearchEval::test_zero_division_empty_relevant_and_empty_hits` |
+| 错误撤排后整版回退带走后来补上的正常档期 | 直接把指针回退到撤排前快照，后续增量档期从生效视图消失；回退后再发版按 `expected+1` 复用世代号并 `INSERT OR REPLACE` 覆盖历史快照 | 按撤排指纹解析受影响档期与别名范围：窄范围走 `LOCAL_PATCH` 前向纠正；宽范围/别名漂移走 `FULL_REPLAY_ROLLBACK`——先回退到 `base_generation` 留 `ROLLBACK` 凭证，再沿持久化 `delta_events`/别名谱系重放并以新单调世代发版；世代号取 `MAX(generation)+1` 且普通 `INSERT`，历史快照只读保留 | `src/anechoic_lab_index/withdrawal_correction/service.py`、`src/anechoic_lab_index/scheduler.py`、`src/anechoic_lab_index/wal_store.py` | `tests/test_withdrawal_correction.py::FullReplayRollbackCorrectionTests`、`...RollbackRepublishImmutabilityTests` |
+| 局部修补后频段别名与位图索引对不上 | 只删墓碑而不重建别名归并/倒排，或用与撤排版不同的别名表重新规范化 | 局部修补在当前生效版本上以世代持久化的 `alias_map` 重建整段位图与 `band_postings`，纠正发版单回注 `withdrawal_fingerprint` 与 `alias_map_digest`；规划器比对撤排版/生效版受影响别名类，漂移即改走整版重放 | `src/anechoic_lab_index/withdrawal_correction/service.py`、`src/anechoic_lab_index/scheduler.py` | `tests/test_withdrawal_correction.py::LocalPatchCorrectionTests` |
+| 重启后重试同一增量重复生效 / 同号异内容被覆盖 | 进程内去重表随重启丢失，`event_id` 相同但负载不同的事件可能被二次接受或覆盖 | `delta_dedup_log` 持久化 `event_id→payload_digest`：相同摘要重放只计去重且不再发空世代；不同摘要隔离为 `CONFLICTING_PAYLOAD`；编排器重启时从世代快照恢复生效别名表与墓碑 | `src/anechoic_lab_index/emc_delta_stream/service.py`、`src/anechoic_lab_index/wal_store.py` | `tests/test_withdrawal_correction.py::DurableIncrementIdempotencyTests` |
+| 回滚后检索仍用新版别名召回旧档期 | 别名解析器为进程内累积状态，回滚指针后查询仍按后来注册的别名归并 | 每个世代持久化 `alias_map_json`；引导/回滚/纠正后用生效世代别名表重建 `BandAliasResolver`，查询经生效解析器规范化并在响应中回传别名指纹 | `src/anechoic_lab_index/scheduler.py`、`src/anechoic_lab_index/chamber_gen_vault/service.py` | `tests/test_withdrawal_correction.py::LocalPatchCorrectionTests` |
 
 ## 4. 核心一致性与工程不变式
 
@@ -38,6 +43,8 @@
 - **配置指纹传播一致性**：策略参数、频段掩码权重或活动墓碑变化均触发 `config_hash` 重算，并即时通知 `band_shield_bitmap`、`chamber_slot_search` 与 `emc_publish_ledger` 清除过期缓存。
 - **批不变性与顺序不变性**：无论单条请求还是含填充的混合批次，同一暗室候选在相同校准基线下输出分数严格一致；增量流中的别名等价归并结果与输入事件排列顺序无关。
 - **幂等重放与凭证不可抵赖**：重复投递相同 `event_id` 与负载摘要的增量事件不会重复修改位图或台账；台账导出先写入同目录临时文件并执行 `fsync` + `os.replace`，防止半截 JSON 文件出现。
+- **撤排纠正的范围裁决与世代不可变**：错误撤排必须凭 `WD-FP` 撤排指纹定位批次，按受影响档期数、暗室数、频段别名等价类数与别名映射漂移在 `LOCAL_PATCH` 与 `FULL_REPLAY_ROLLBACK` 间裁决；任何纠正都生成 `MAX(generation)+1` 的新世代，回滚+重放保留全部历史快照与历史档期，纠正发版单（`CORRECT_WITHDRAWAL` 凭证）必须回注撤排指纹、策略与作用域；检索始终按生效世代持久化的频段别名表召回。
+- **跨重启增量幂等与同号异内容隔离**：`delta_dedup_log` 将 `event_id` 与负载摘要持久化，重启后相同增量重试只生效一次，同号不同内容进入隔离区而不覆盖首次负载。
 
 ## 5. 当前范围与运行边界
 

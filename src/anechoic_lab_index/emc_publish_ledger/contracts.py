@@ -6,7 +6,14 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 VALID_LEDGER_ACTIONS: frozenset[str] = frozenset(
-    {"PUBLISH", "REVOKE_PA_FAULT", "ROLLBACK", "SEED_INIT", "EVAL_SNAPSHOT"}
+    {
+        "PUBLISH",
+        "REVOKE_PA_FAULT",
+        "ROLLBACK",
+        "SEED_INIT",
+        "EVAL_SNAPSHOT",
+        "CORRECT_WITHDRAWAL",
+    }
 )
 
 

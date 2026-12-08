@@ -120,12 +120,20 @@ class ChamberGenVaultService:
         note: str = "",
         action: str = "PUBLISH",
         reason_code: str = "OK",
+        generation: int | None = None,
+        alias_map: dict[str, str] | None = None,
+        delta_events: list[dict[str, Any]] | None = None,
+        lineage: dict[str, Any] | None = None,
+        ledger_detail: dict[str, Any] | None = None,
     ) -> GenerationCommitResult:
         prior = self.wal_store.get_pointer()
         if prior.active_generation != expected_generation:
             raise StaleGenerationError(expected=expected_generation, actual=prior.active_generation)
 
-        new_gen = expected_generation + 1
+        # Monotonic history allocation: after a pointer rollback the active generation may be an
+        # old id, so the next snapshot must take MAX(history)+1 instead of expected+1. This is
+        # what prevents a re-publish from overwriting a historical generation snapshot.
+        new_gen = generation if generation is not None else self.wal_store.peek_next_generation()
         tomb_list = list(tombstones_payload or [])
         new_hash = compute_config_hash(
             policy_params=self.policy_params,
@@ -139,18 +147,24 @@ class ChamberGenVaultService:
             chambers_payload=chambers_payload,
             tombstones_payload=tomb_list,
             note=note,
+            alias_map=alias_map,
+            delta_events=delta_events,
+            lineage=lineage,
         )
         broadcast = self.broadcast_config_hash(old_hash=prior.config_hash, new_hash=new_hash)
         receipt_id: str | None = None
         if self.ledger_service is not None:
             chamber_ids = [str(c.get("chamber_id", "")) for c in chambers_payload if c.get("chamber_id")]
+            detail = {"note": note, "tx_seq": new_state.tx_seq}
+            if ledger_detail:
+                detail.update(ledger_detail)
             receipt = self.ledger_service.append_receipt(
                 action=action,
                 generation=new_state.active_generation,
                 config_hash=new_hash,
                 chamber_ids=chamber_ids,
                 reason_code=reason_code,
-                detail={"note": note, "tx_seq": new_state.tx_seq},
+                detail=detail,
             )
             receipt_id = receipt.receipt_id
 
@@ -218,6 +232,8 @@ class ChamberGenVaultService:
             tombstones=list(payload.get("tombstones", [])),
             invalidation=broadcast,
             receipt_id=receipt_id,
+            alias_map=dict(payload.get("alias_map", {}) or {}),
+            lineage=dict(payload.get("lineage", {}) or {}),
         )
 
     def validate_stage_dag(self, dependency_edges: dict[str, Iterable[str]]) -> tuple[bool, list[str]]:

@@ -68,6 +68,8 @@ class GenerationRollbackResult:
     tombstones: list[dict[str, Any]] = field(default_factory=list)
     invalidation: InvalidationBroadcast | None = None
     receipt_id: str | None = None
+    alias_map: dict[str, str] = field(default_factory=dict)
+    lineage: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -79,4 +81,6 @@ class GenerationRollbackResult:
             "tombstone_count": len(self.tombstones),
             "invalidation": self.invalidation.to_dict() if self.invalidation else None,
             "receipt_id": self.receipt_id,
+            "alias_map": dict(self.alias_map),
+            "lineage": dict(self.lineage),
         }

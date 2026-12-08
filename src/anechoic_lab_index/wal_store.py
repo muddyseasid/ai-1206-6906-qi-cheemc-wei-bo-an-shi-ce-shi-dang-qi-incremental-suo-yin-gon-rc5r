@@ -76,10 +76,25 @@ class SQLiteWalStore:
                     chambers_json TEXT NOT NULL,
                     tombstones_json TEXT NOT NULL,
                     note TEXT NOT NULL,
-                    created_at TEXT NOT NULL
+                    created_at TEXT NOT NULL,
+                    alias_map_json TEXT NOT NULL DEFAULT '{}',
+                    delta_events_json TEXT NOT NULL DEFAULT '[]',
+                    lineage_json TEXT NOT NULL DEFAULT '{}'
                 )
                 """
             )
+            # Forward-compatible lineage columns (added once; fresh tables already omit them
+            # and the ALTER below upgrades databases created by earlier snapshots).
+            for column, ddl in (
+                ("alias_map_json", "ALTER TABLE generation_snapshots ADD COLUMN alias_map_json TEXT NOT NULL DEFAULT '{}'"),
+                ("delta_events_json", "ALTER TABLE generation_snapshots ADD COLUMN delta_events_json TEXT NOT NULL DEFAULT '[]'"),
+                ("lineage_json", "ALTER TABLE generation_snapshots ADD COLUMN lineage_json TEXT NOT NULL DEFAULT '{}'"),
+            ):
+                try:
+                    conn.execute(ddl)
+                except sqlite3.OperationalError as exc:
+                    if "duplicate column name" not in str(exc).lower():
+                        raise
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS delta_dedup_log (
@@ -147,6 +162,84 @@ class SQLiteWalStore:
         finally:
             conn.close()
 
+    def peek_next_generation(self) -> int:
+        """Return the next monotonic generation id without writing (max history + 1)."""
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT COALESCE(MAX(generation), 0) AS next_gen FROM generation_snapshots"
+            ).fetchone()
+            return int(row["next_gen"]) + 1 if row is not None else 1
+        finally:
+            conn.close()
+
+    def generation_exists(self, generation: int) -> bool:
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT 1 AS hit FROM generation_snapshots WHERE generation = ?",
+                (generation,),
+            ).fetchone()
+            return row is not None
+        finally:
+            conn.close()
+
+    def get_dedup_digest(self, event_id: str) -> str | None:
+        """Return the persisted payload digest for an increment event id, or None."""
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT payload_digest FROM delta_dedup_log WHERE event_id = ?",
+                (event_id,),
+            ).fetchone()
+            return str(row["payload_digest"]) if row is not None else None
+        finally:
+            conn.close()
+
+    def put_dedup_event(self, event_id: str, payload_digest: str, chamber_id: str) -> str:
+        """Record an applied increment idempotently and return the digest stored on record.
+
+        Uses INSERT OR IGNORE so a restart/retry racing the same event keeps the first
+        recorded payload; callers compare the returned digest to detect same-id/different
+        content isolation cases.
+        """
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO delta_dedup_log (event_id, payload_digest, chamber_id, recorded_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (event_id, payload_digest, chamber_id, utc_now_iso()),
+            )
+            row = conn.execute(
+                "SELECT payload_digest FROM delta_dedup_log WHERE event_id = ?",
+                (event_id,),
+            ).fetchone()
+            conn.execute("COMMIT")
+            return str(row["payload_digest"]) if row is not None else payload_digest
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+    def list_dedup_events(self) -> list[dict[str, Any]]:
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                """
+                SELECT event_id, payload_digest, chamber_id, recorded_at
+                FROM delta_dedup_log
+                ORDER BY recorded_at ASC, event_id ASC
+                """
+            ).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
     def commit_snapshot_if_expected(
         self,
         expected_generation: int,
@@ -155,6 +248,9 @@ class SQLiteWalStore:
         chambers_payload: list[dict[str, Any]],
         tombstones_payload: list[dict[str, Any]],
         note: str = "",
+        alias_map: dict[str, str] | None = None,
+        delta_events: list[dict[str, Any]] | None = None,
+        lineage: dict[str, Any] | None = None,
     ) -> WalGenerationState:
         conn = self._connect()
         try:
@@ -167,13 +263,21 @@ class SQLiteWalStore:
             if actual_gen != expected_generation:
                 conn.execute("ROLLBACK")
                 raise StaleGenerationError(expected=expected_generation, actual=actual_gen)
+            if self.generation_exists(new_generation):
+                conn.execute("ROLLBACK")
+                raise RuntimeError(
+                    f"GENERATION_ALREADY_EXISTS:{new_generation}; historical generations are immutable"
+                )
             next_seq = int(row["tx_seq"]) + 1
             now = utc_now_iso()
+            # Plain INSERT (never INSERT OR REPLACE): a re-publish after rollback must allocate
+            # a fresh monotonic generation instead of overwriting a historical snapshot.
             conn.execute(
                 """
-                INSERT OR REPLACE INTO generation_snapshots (
-                    generation, config_hash, tx_seq, chambers_json, tombstones_json, note, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO generation_snapshots (
+                    generation, config_hash, tx_seq, chambers_json, tombstones_json, note, created_at,
+                    alias_map_json, delta_events_json, lineage_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     new_generation,
@@ -183,6 +287,9 @@ class SQLiteWalStore:
                     json.dumps(tombstones_payload, ensure_ascii=False, sort_keys=True),
                     note,
                     now,
+                    json.dumps(alias_map or {}, ensure_ascii=False, sort_keys=True),
+                    json.dumps(delta_events or [], ensure_ascii=False, sort_keys=True),
+                    json.dumps(lineage or {}, ensure_ascii=False, sort_keys=True),
                 ),
             )
             conn.execute(
@@ -227,7 +334,8 @@ class SQLiteWalStore:
                 raise StaleGenerationError(expected=expected_generation, actual=actual_gen)
             snap = conn.execute(
                 """
-                SELECT generation, config_hash, chambers_json, tombstones_json, note, created_at
+                SELECT generation, config_hash, chambers_json, tombstones_json, note, created_at,
+                       alias_map_json, delta_events_json, lineage_json
                 FROM generation_snapshots
                 WHERE generation = ?
                 """,
@@ -262,6 +370,9 @@ class SQLiteWalStore:
                 "tombstones": json.loads(str(snap["tombstones_json"])),
                 "note": str(snap["note"]),
                 "created_at": str(snap["created_at"]),
+                "alias_map": json.loads(str(snap["alias_map_json"] or "{}")),
+                "delta_events": json.loads(str(snap["delta_events_json"] or "[]")),
+                "lineage": json.loads(str(snap["lineage_json"] or "{}")),
             }
             return state, payload
         except Exception:
@@ -276,7 +387,8 @@ class SQLiteWalStore:
         try:
             snap = conn.execute(
                 """
-                SELECT generation, config_hash, tx_seq, chambers_json, tombstones_json, note, created_at
+                SELECT generation, config_hash, tx_seq, chambers_json, tombstones_json, note, created_at,
+                       alias_map_json, delta_events_json, lineage_json
                 FROM generation_snapshots
                 WHERE generation = ?
                 """,
@@ -292,6 +404,9 @@ class SQLiteWalStore:
                 "tombstones": json.loads(str(snap["tombstones_json"])),
                 "note": str(snap["note"]),
                 "created_at": str(snap["created_at"]),
+                "alias_map": json.loads(str(snap["alias_map_json"] or "{}")),
+                "delta_events": json.loads(str(snap["delta_events_json"] or "[]")),
+                "lineage": json.loads(str(snap["lineage_json"] or "{}")),
             }
         finally:
             conn.close()

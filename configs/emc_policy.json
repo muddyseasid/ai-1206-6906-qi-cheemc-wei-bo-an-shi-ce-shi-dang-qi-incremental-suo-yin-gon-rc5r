@@ -10,6 +10,12 @@
   "ood_threshold": 3.5,
   "freq_min_mhz": 26.0,
   "freq_max_mhz": 40000.0,
+  "correction": {
+    "max_local_tombstones": 2,
+    "max_local_chambers": 1,
+    "max_local_slots": 2,
+    "max_local_alias_classes": 3
+  },
   "standard_bands": [
     {"bit": 0, "code": "B01_HF_26_80M", "min_mhz": 26.0, "max_mhz": 80.0},
     {"bit": 1, "code": "B02_VHF_80_200M", "min_mhz": 80.0, "max_mhz": 200.0},

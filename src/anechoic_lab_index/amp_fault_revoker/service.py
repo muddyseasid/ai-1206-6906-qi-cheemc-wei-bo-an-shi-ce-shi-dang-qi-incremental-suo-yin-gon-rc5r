@@ -119,6 +119,19 @@ class AmpFaultRevokerService:
         )
         return True
 
+    def remove_tombstone_ids(self, tombstone_ids: Iterable[str]) -> list[str]:
+        """Physically remove tombstone records by id and return the ids that were present.
+
+        Used by the local-patch correction path: only the fingerprinted erroneous withdrawal
+        scope is dropped; every other (including later legitimate) tombstone stays intact.
+        Historical withdrawal state remains available in generation snapshots and the ledger.
+        """
+        wanted = {str(tid) for tid in tombstone_ids}
+        removed = [tid for tid in list(self._tombstones) if tid in wanted]
+        for tid in removed:
+            del self._tombstones[tid]
+        return sorted(removed)
+
     def active_tombstones(self, chamber_id: str | None = None) -> list[AmpFaultRecord]:
         items = [t for t in self._tombstones.values() if t.active]
         if chamber_id is not None:
